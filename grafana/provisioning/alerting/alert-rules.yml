@@ -8,6 +8,12 @@
 # Data source UID: `influxdb` (matches the provisioned datasource name
 # in datasources/influxdb.yml — Grafana auto-generates the UID from it).
 #
+# ⚠️ The bucket name is written out literally ("server_health"). Grafana
+# does NOT expand ${ENV_VARS} inside alert-rule queries: with
+# "${INFLUX_BUCKET}" every rule failed with "undefined identifier
+# INFLUX_BUCKET" and, because execErrState is OK, never fired. If you ever
+# change INFLUX_BUCKET, change it here too.
+#
 apiVersion: 1
 
 groups:
@@ -30,10 +36,11 @@ groups:
             model:
               refId: A
               query: |
-                from(bucket: "${INFLUX_BUCKET}")
+                from(bucket: "server_health")
                   |> range(start: -5m)
                   |> filter(fn: (r) => r._measurement == "cpu" and r._field == "usage_active")
                   |> mean()
+                  |> drop(columns: ["_start", "_stop", "_time"])
           - refId: C
             relativeTimeRange:
               from: 0
@@ -77,10 +84,11 @@ groups:
             model:
               refId: A
               query: |
-                from(bucket: "${INFLUX_BUCKET}")
+                from(bucket: "server_health")
                   |> range(start: -5m)
                   |> filter(fn: (r) => r._measurement == "mem" and r._field == "used_percent")
                   |> mean()
+                  |> drop(columns: ["_start", "_stop", "_time"])
           - refId: C
             relativeTimeRange:
               from: 0
@@ -124,10 +132,11 @@ groups:
             model:
               refId: A
               query: |
-                from(bucket: "${INFLUX_BUCKET}")
+                from(bucket: "server_health")
                   |> range(start: -2m)
                   |> filter(fn: (r) => r._measurement == "disk" and r._field == "used_percent")
                   |> max()
+                  |> drop(columns: ["_start", "_stop", "_time"])
           - refId: C
             relativeTimeRange:
               from: 0
@@ -171,10 +180,11 @@ groups:
             model:
               refId: A
               query: |
-                from(bucket: "${INFLUX_BUCKET}")
+                from(bucket: "server_health")
                   |> range(start: -10m)
                   |> filter(fn: (r) => r._measurement == "system" and r._field == "load1")
                   |> mean()
+                  |> drop(columns: ["_start", "_stop", "_time"])
           - refId: C
             relativeTimeRange:
               from: 0
@@ -220,11 +230,12 @@ groups:
             model:
               refId: A
               query: |
-                from(bucket: "${INFLUX_BUCKET}")
+                from(bucket: "server_health")
                   |> range(start: -2m)
                   |> filter(fn: (r) => r._measurement == "sensors" and r._field == "temp_input")
                   |> filter(fn: (r) => r.chip =~ /k10temp|coretemp|zenpower/)
                   |> max()
+                  |> drop(columns: ["_start", "_stop", "_time"])
           - refId: C
             relativeTimeRange:
               from: 0
@@ -270,10 +281,11 @@ groups:
             model:
               refId: A
               query: |
-                from(bucket: "${INFLUX_BUCKET}")
+                from(bucket: "server_health")
                   |> range(start: -2m)
                   |> filter(fn: (r) => r._measurement == "docker" and r._field == "n_containers_running")
                   |> last()
+                  |> drop(columns: ["_start", "_stop", "_time"])
           - refId: B
             relativeTimeRange:
               from: 86400
@@ -282,10 +294,11 @@ groups:
             model:
               refId: B
               query: |
-                from(bucket: "${INFLUX_BUCKET}")
+                from(bucket: "server_health")
                   |> range(start: -24h, stop: -30m)
                   |> filter(fn: (r) => r._measurement == "docker" and r._field == "n_containers_running")
                   |> max()
+                  |> drop(columns: ["_start", "_stop", "_time"])
           - refId: C
             relativeTimeRange:
               from: 0
@@ -323,4 +336,234 @@ groups:
           description: "More than 2 containers have stopped running compared to the last 24h max. A Coolify service may have crashed."
         labels:
           severity: critical
+          host: ax42
+
+  # ======================================================================
+  # Security (data from the `security` collector, see README "Beveiliging")
+  # ======================================================================
+  - orgId: 1
+    name: security
+    folder: Alerts
+    interval: 1m
+    rules:
+
+      # --- SSH login from an IP outside SECURITY_TRUSTED_IPS ------------
+      - uid: ax42-ssh-login-untrusted
+        title: "AX42 — SSH-login vanaf onbekend IP"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: influxdb
+            model:
+              refId: A
+              query: |
+                from(bucket: "server_health")
+                  |> range(start: -10m)
+                  |> filter(fn: (r) => r._measurement == "sec_ssh" and r._field == "count")
+                  |> filter(fn: (r) => r.result == "accepted" and r.trusted == "nee")
+                  |> group(columns: ["user", "ip", "country"])
+                  |> sum()
+                  |> toFloat()
+                  |> drop(columns: ["_start", "_stop", "_time"])
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+                  operator:
+                    type: and
+                  query:
+                    params: [A]
+                  reducer:
+                    type: last
+                  type: query
+              expression: A
+              refId: C
+        noDataState: OK
+        execErrState: OK
+        for: 0s
+        annotations:
+          summary: "AX42: SSH-login vanaf onbekend IP"
+          description: "Gebruiker {{ $labels.user }} is ingelogd vanaf {{ $labels.ip }} ({{ $labels.country }}), dat niet in SECURITY_TRUSTED_IPS staat. Was jij dit niet? Kijk direct in het dashboard Beveiliging."
+        labels:
+          severity: critical
+          host: ax42
+
+      # --- SSH login with a password ------------------------------------
+      - uid: ax42-ssh-login-password
+        title: "AX42 — SSH-login met wachtwoord"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: influxdb
+            model:
+              refId: A
+              query: |
+                from(bucket: "server_health")
+                  |> range(start: -10m)
+                  |> filter(fn: (r) => r._measurement == "sec_ssh" and r._field == "count")
+                  |> filter(fn: (r) => r.result == "accepted" and r.method != "publickey")
+                  |> group(columns: ["user", "ip", "method"])
+                  |> sum()
+                  |> toFloat()
+                  |> drop(columns: ["_start", "_stop", "_time"])
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+                  operator:
+                    type: and
+                  query:
+                    params: [A]
+                  reducer:
+                    type: last
+                  type: query
+              expression: A
+              refId: C
+        noDataState: OK
+        execErrState: OK
+        for: 0s
+        annotations:
+          summary: "AX42: SSH-login met wachtwoord"
+          description: "Gebruiker {{ $labels.user }} is ingelogd vanaf {{ $labels.ip }} met {{ $labels.method }} in plaats van een sleutel. Wachtwoord-login hoort uit te staan."
+        labels:
+          severity: warning
+          host: ax42
+
+      # --- authorized_keys changed --------------------------------------
+      - uid: ax42-ssh-keys-changed
+        title: "AX42 — Aantal SSH-sleutels gewijzigd"
+        condition: D
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: influxdb
+            model:
+              refId: A
+              query: |
+                from(bucket: "server_health")
+                  |> range(start: -15m)
+                  |> filter(fn: (r) => r._measurement == "sec_collector" and r._field == "authorized_keys")
+                  |> last()
+                  |> drop(columns: ["_start", "_stop", "_time"])
+          - refId: B
+            relativeTimeRange:
+              from: 86400
+              to: 0
+            datasourceUid: influxdb
+            model:
+              refId: B
+              query: |
+                from(bucket: "server_health")
+                  |> range(start: -24h, stop: -30m)
+                  |> filter(fn: (r) => r._measurement == "sec_collector" and r._field == "authorized_keys")
+                  |> last()
+                  |> drop(columns: ["_start", "_stop", "_time"])
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: math
+              expression: "abs($A - $B)"
+              refId: C
+          - refId: D
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    type: last
+                  type: query
+              expression: C
+              refId: D
+        noDataState: OK
+        execErrState: OK
+        for: 0s
+        annotations:
+          summary: "AX42: aantal SSH-sleutels gewijzigd"
+          description: "Het aantal sleutels in authorized_keys is anders dan 30 minuten geleden. Controleer de lijst 'SSH-sleutels met toegang' in het dashboard Beveiliging."
+        labels:
+          severity: critical
+          host: ax42
+
+      # --- Security collector stopped -----------------------------------
+      - uid: ax42-security-collector-down
+        title: "AX42 — Beveiligingsmonitor meet niet"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: influxdb
+            model:
+              refId: A
+              query: |
+                from(bucket: "server_health")
+                  |> range(start: -30m)
+                  |> filter(fn: (r) => r._measurement == "sec_collector" and r._field == "auth_log")
+                  |> last()
+                  |> drop(columns: ["_start", "_stop", "_time"])
+          - refId: C
+            relativeTimeRange:
+              from: 0
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+                  operator:
+                    type: and
+                  query:
+                    params: [A]
+                  reducer:
+                    type: last
+                  type: query
+              expression: A
+              refId: C
+        # No data = the collector wrote nothing for 30 min = alert.
+        noDataState: Alerting
+        execErrState: OK
+        for: 15m
+        annotations:
+          summary: "AX42: beveiligingsmonitor meet niet"
+          description: "De security-collector heeft 30 minuten niets geschreven, of kan /var/log/auth.log niet lezen. Logins worden dan niet gezien."
+        labels:
+          severity: warning
           host: ax42

@@ -7,6 +7,7 @@
 #   - telegraf  → scrapes host metrics every 60s, writes to influxdb
 #   - grafana   → renders dashboards + evaluates alert rules
 #                 exposed publicly at metrics.fournico.com
+#   - security  → SSH/fail2ban/firewall events + keys, writes to influxdb
 #   - ntfy      → receives Grafana alert webhooks, pushes to Android
 #                 exposed publicly at ntfy.fournico.com
 #
@@ -77,6 +78,51 @@ services:
       # Docker metrics — Telegraf needs to read the Docker socket to list
       # running containers and their CPU/memory stats
       - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      influxdb:
+        condition: service_healthy
+    networks:
+      - monitoring
+
+  security:
+    # Security collector: SSH logins/attempts, fail2ban bans, firewall
+    # blocks, authorized_keys and sshd settings -> same InfluxDB bucket.
+    # Pure Python standard library on the stock image, so no build step
+    # (Coolify only fetches this file). Code comes from the cloned repo.
+    # Everything from the host is mounted READ-ONLY; it never changes
+    # firewall, fail2ban or sshd. See README "Beveiliging".
+    image: python:3.12-slim
+    restart: unless-stopped
+    command: ["python", "-u", "/app/collector.py"]
+    # Runs as root inside the container because auth.log is root:adm 640.
+    # All capabilities are dropped except reading files it does not own
+    # (other users' authorized_keys).
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_READ_SEARCH
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    environment:
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_TOKEN: ${INFLUX_TOKEN}
+      INFLUX_ORG: ${INFLUX_ORG:-fournico}
+      INFLUX_BUCKET: ${INFLUX_BUCKET:-server_health}
+      # Comma-separated IPs/CIDRs you trust (home, office, VPN). Logins
+      # from anywhere else raise an alert.
+      TRUSTED_IPS: ${SECURITY_TRUSTED_IPS:-}
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - /data/monitoring/config/security:/app:ro
+      - /data/monitoring/security:/state
+      - /var/log:/host/log:ro
+      - /var/lib/fail2ban:/host/fail2ban:ro
+      - /etc/ssh:/host/ssh:ro
+      - /etc/passwd:/host/passwd:ro
+      - /etc/localtime:/etc/localtime:ro
+      - /root/.ssh:/host/root-ssh:ro
+      - /home:/host/home:ro
     depends_on:
       influxdb:
         condition: service_healthy
