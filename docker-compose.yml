@@ -8,6 +8,7 @@
 #   - grafana   → renders dashboards + evaluates alert rules
 #                 exposed publicly at metrics.fournico.com
 #   - security  → SSH/fail2ban/firewall events + keys, writes to influxdb
+#   - security-report → pushes a 48 h summary to the WMS (Server → Beveiliging)
 #   - ntfy      → receives Grafana alert webhooks, pushes to Android
 #                 exposed publicly at ntfy.fournico.com
 #
@@ -123,6 +124,40 @@ services:
       - /etc/localtime:/etc/localtime:ro
       - /root/.ssh:/host/root-ssh:ro
       - /home:/host/home:ro
+    depends_on:
+      influxdb:
+        condition: service_healthy
+    networks:
+      - monitoring
+
+  security-report:
+    # Sends a summary of the security data (last 48 h) to the WMS page
+    # Server -> Beveiliging (Supabase edge function `security-report`).
+    # Push only: InfluxDB stays internal, no port is opened, and the server
+    # holds one dedicated token instead of a Supabase key. No host mounts.
+    # Stays idle until SECURITY_REPORT_URL and SECURITY_INGEST_TOKEN are set.
+    image: python:3.12-slim
+    restart: unless-stopped
+    command: ["python", "-u", "/app/wms_report.py"]
+    user: "65534:65534"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    environment:
+      INFLUX_URL: http://influxdb:8086
+      # Optional read-only token for the bucket; falls back to INFLUX_TOKEN.
+      INFLUX_READ_TOKEN: ${INFLUX_READ_TOKEN:-}
+      INFLUX_TOKEN: ${INFLUX_TOKEN}
+      INFLUX_ORG: ${INFLUX_ORG:-fournico}
+      INFLUX_BUCKET: ${INFLUX_BUCKET:-server_health}
+      TRUSTED_IPS: ${SECURITY_TRUSTED_IPS:-}
+      SECURITY_REPORT_URL: ${SECURITY_REPORT_URL:-}
+      SECURITY_INGEST_TOKEN: ${SECURITY_INGEST_TOKEN:-}
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - /data/monitoring/config/security:/app:ro
     depends_on:
       influxdb:
         condition: service_healthy
