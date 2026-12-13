@@ -1,0 +1,1817 @@
+{
+  "uid": "ax42-security",
+  "title": "Beveiliging",
+  "description": "Wie probeert in te loggen op de AX42, wie heeft toegang en wat wordt er geblokkeerd.",
+  "tags": [
+    "fournico",
+    "ax42",
+    "security"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5m",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "1m",
+      "5m",
+      "15m",
+      "1h"
+    ]
+  },
+  "links": [
+    {
+      "title": "Server Health",
+      "type": "link",
+      "url": "/d/server-health/server-health",
+      "icon": "dashboard"
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "bucket",
+        "label": "Bucket",
+        "type": "constant",
+        "query": "server_health",
+        "current": {
+          "value": "server_health",
+          "text": "server_health"
+        },
+        "hide": 2
+      },
+      {
+        "name": "status",
+        "label": "Toegang",
+        "type": "custom",
+        "query": "Alles : alle, Toegestaan (gelukte logins) : toegestaan, Geblokkeerd / mislukt : geblokkeerd",
+        "current": {
+          "text": "Alles",
+          "value": "alle"
+        },
+        "multi": false,
+        "includeAll": false,
+        "options": [
+          {
+            "text": "Alles",
+            "value": "alle",
+            "selected": true
+          },
+          {
+            "text": "Toegestaan (gelukte logins)",
+            "value": "toegestaan",
+            "selected": false
+          },
+          {
+            "text": "Geblokkeerd / mislukt",
+            "value": "geblokkeerd",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "name": "land",
+        "label": "Land",
+        "type": "query",
+        "datasource": {
+          "type": "influxdb",
+          "uid": "influxdb"
+        },
+        "query": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: \"${bucket}\", tag: \"country\", predicate: (r) => r._measurement == \"sec_ssh\" or r._measurement == \"sec_f2b\" or r._measurement == \"sec_fw\", start: -60d)",
+        "definition": "country tag values",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "sort": 1
+      },
+      {
+        "name": "vertrouwd",
+        "label": "Vertrouwd IP",
+        "type": "custom",
+        "query": "Ja : ja, Nee : nee",
+        "multi": false,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "options": [
+          {
+            "text": "All",
+            "value": "$__all",
+            "selected": true
+          },
+          {
+            "text": "Ja",
+            "value": "ja",
+            "selected": false
+          },
+          {
+            "text": "Nee",
+            "value": "nee",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "name": "ip",
+        "label": "IP bevat",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 100,
+      "type": "row",
+      "title": "Overzicht (gekozen periode en filters)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Gelukte SSH-logins",
+      "description": "Aantal keer dat iemand echt is binnengekomen via SSH.",
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"strings\"\nfrom(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"sec_ssh\" and r._field == \"count\")\n  |> filter(fn: (r) => r.country =~ /^${land:regex}$/ and r.trusted =~ /^${vertrouwd:regex}$/ and strings.containsStr(v: r.ip, substr: \"${ip}\"))\n  |> filter(fn: (r) => if \"${status}\" == \"toegestaan\" then r.result == \"accepted\" else if \"${status}\" == \"geblokkeerd\" then r.result != \"accepted\" else true)\n  |> filter(fn: (r) => r.result == \"accepted\")\n  |> group()\n  |> sum()\n"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              }
+            ]
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Gelukt van onbekend IP",
+      "description": "Gelukte logins vanaf een IP dat niet in SECURITY_TRUSTED_IPS staat. Hoort 0 te zijn; anders nagaan wie dit was.",
+      "gridPos": {
+        "x": 4,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"strings\"\nfrom(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"sec_ssh\" and r._field == \"count\")\n  |> filter(fn: (r) => r.country =~ /^${land:regex}$/ and r.trusted =~ /^${vertrouwd:regex}$/ and strings.containsStr(v: r.ip, substr: \"${ip}\"))\n  |> filter(fn: (r) => if \"${status}\" == \"toegestaan\" then r.result == \"accepted\" else if \"${status}\" == \"geblokkeerd\" then r.result != \"accepted\" else true)\n  |> filter(fn: (r) => r.result == \"accepted\" and r.trusted == \"nee\")\n  |> group()\n  |> sum()\n"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "red"
+              }
+            ]
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Mislukte pogingen",
+      "description": "Pogingen die niet binnenkwamen: verkeerde gebruiker, geweigerde sleutel/wachtwoord of alleen een verbinding (scan).",
+      "gridPos": {
+        "x": 8,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"strings\"\nfrom(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"sec_ssh\" and r._field == \"count\")\n  |> filter(fn: (r) => r.country =~ /^${land:regex}$/ and r.trusted =~ /^${vertrouwd:regex}$/ and strings.containsStr(v: r.ip, substr: \"${ip}\"))\n  |> filter(fn: (r) => if \"${status}\" == \"toegestaan\" then r.result == \"accepted\" else if \"${status}\" == \"geblokkeerd\" then r.result != \"accepted\" else true)\n  |> filter(fn: (r) => r.result != \"accepted\")\n  |> group()\n  |> sum()\n"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 100,
+                "color": "yellow"
+              },
+              {
+                "value": 5000,
+                "color": "orange"
+              }
+            ]
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Unieke aanvaller-IP's",
+      "description": "Aantal verschillende IP-adressen met een mislukte poging.",
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"strings\"\nfrom(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"sec_ssh\" and r._field == \"count\")\n  |> filter(fn: (r) => r.country =~ /^${land:regex}$/ and r.trusted =~ /^${vertrouwd:regex}$/ and strings.containsStr(v: r.ip, substr: \"${ip}\"))\n  |> filter(fn: (r) => if \"${status}\" == \"toegestaan\" then r.result == \"accepted\" else if \"${status}\" == \"geblokkeerd\" then r.result != \"accepted\" else true)\n  |> filter(fn: (r) => r.result != \"accepted\")\n  |> group()\n  |> distinct(column: \"ip\")\n  |> count()\n"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 20,
+                "color": "yellow"
+              },
+              {
+                "value": 500,
+                "color": "orange"
+              }
+            ]
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Nu geblokkeerd (fail2ban)",
+      "description": "IP-adressen die fail2ban op dit moment blokkeert (laatste stand, los van de filters).",
+      "gridPos": {
+        "x": 16,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"${bucket}\")\n  |> range(start: -15m)\n  |> filter(fn: (r) => r._measurement == \"sec_banned_total\" and r._field == \"active\")\n  |> last()\n"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              }
+            ]
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Firewall-blokkades",
+      "description": "Geblokkeerde pakketten volgens de UFW-log ([UFW BLOCK]). Leeg als UFW-logging uit staat of UFW niet gebruikt wordt.",
+      "gridPos": {
+        "x": 20,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"strings\"\nfrom(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"sec_fw\" and r._field == \"count\")\n  |> filter(fn: (r) => r.country =~ /^${land:regex}$/ and r.trusted =~ /^${vertrouwd:regex}$/ and strings.containsStr(v: r.ip, substr: \"${ip}\"))\n  |> filter(fn: (r) => \"${status}\" != \"toegestaan\")\n  |> group()\n  |> sum()\n"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              }
+            ]
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Wachtwoord-login SSH",
+      "description": "PasswordAuthentication in sshd_config. 'Uit' is veilig: alleen sleutels werken dan.",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"${bucket}\")\n  |> range(start: -15m)\n  |> filter(fn: (r) => r._measurement == \"sec_sshd\" and r._field == \"password_login\")\n  |> last()\n"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "red"
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Uit",
+                  "color": "green"
+                },
+                "1": {
+                  "text": "Aan",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "noValue": "0"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "Root-login",
+      "description": "PermitRootLogin. 'prohibit-password' of 'no' is goed; 'yes' laat root met wachtwoord toe.",
+      "gridPos": {
+        "x": 4,
+        "y": 5,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"${bucket}\")\n  |> range(start: -15m)\n  |> filter(fn: (r) => r._measurement == \"sec_sshd\" and r._field == \"root_login\")\n  |> last()\n  |> keep(columns: [\"_value\"])\n"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "yes": {
+                  "text": "yes (ook wachtwoord)",
+                  "color": "red"
+                },
+                "no": {
+                  "text": "no",
+                  "color": "green"
+                },
+                "prohibit-password": {
+                  "text": "alleen sleutel",
+                  "color": "green"
+                },
+                "without-password": {
+                  "text": "alleen sleutel",
+                  "color": "green"
+                },
+                "forced-commands-only": {
+                  "text": "alleen vaste commando's",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "noValue": "0"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "SSH-sleutels met toegang",
+      "description": "Aantal sleutels in authorized_keys van root en /home/*. De lijst staat onderaan.",
+      "gridPos": {
+        "x": 8,
+        "y": 5,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"${bucket}\")\n  |> range(start: -15m)\n  |> filter(fn: (r) => r._measurement == \"sec_keys\" and r._field == \"type\")\n  |> last()\n  |> group()\n  |> count()\n"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              }
+            ]
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "SSH-poort",
+      "description": "Port in sshd_config.",
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"${bucket}\")\n  |> range(start: -15m)\n  |> filter(fn: (r) => r._measurement == \"sec_sshd\" and r._field == \"port\")\n  |> last()\n  |> keep(columns: [\"_value\"])\n"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              }
+            ]
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "type": "stat",
+      "title": "Bronnen van de monitor",
+      "description": "Welke logbestanden de collector kan lezen. 'ontbreekt' bij auth.log = er wordt niets gemeten (zie README). fail2ban/firewall ontbreken als die niet geïnstalleerd zijn of niet loggen.",
+      "gridPos": {
+        "x": 16,
+        "y": 5,
+        "w": 8,
+        "h": 4
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"${bucket}\")\n  |> range(start: -15m)\n  |> filter(fn: (r) => r._measurement == \"sec_collector\" and (r._field == \"auth_log\" or r._field == \"fail2ban_log\" or r._field == \"fail2ban_db\" or r._field == \"fw_log\"))\n  |> last()\n"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "ontbreekt",
+                  "color": "orange"
+                },
+                "1": {
+                  "text": "OK",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "noValue": "collector draait niet",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "orange"
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "_value auth_log"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "auth.log"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "_value fail2ban_log"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "fail2ban.log"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "_value fail2ban_db"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "fail2ban-db"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "_value fw_log"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "firewall-log"
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": []
+    },
+    {
+      "id": 101,
+      "type": "row",
+      "title": "Verloop en herkomst",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "SSH-pogingen per uitkomst",
+      "description": "Aantal SSH-pogingen per tijdvak, gestapeld per uitkomst.",
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"strings\"\nfrom(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"sec_ssh\" and r._field == \"count\")\n  |> filter(fn: (r) => r.country =~ /^${land:regex}$/ and r.trusted =~ /^${vertrouwd:regex}$/ and strings.containsStr(v: r.ip, substr: \"${ip}\"))\n  |> filter(fn: (r) => if \"${status}\" == \"toegestaan\" then r.result == \"accepted\" else if \"${status}\" == \"geblokkeerd\" then r.result != \"accepted\" else true)\n  |> map(fn: (r) => ({r with result: if r.result == \"accepted\" then \"Gelukt\"\n      else if r.result == \"failed\" then \"Mislukt (bestaand account)\"\n      else if r.result == \"invalid_user\" then \"Onbekende gebruiker\" else \"Alleen verbinding (scan)\"}))\n  |> group(columns: [\"result\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: sum, createEmpty: false)\n"
+        }
+      ],
+      "interval": "1h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "lineWidth": 1,
+            "barAlignment": 0
+          },
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Gelukt"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Mislukt (bestaand account)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Onbekende gebruiker"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Alleen verbinding (scan)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Blokkades: fail2ban en firewall",
+      "description": "Nieuwe fail2ban-bans en door de firewall (UFW) geblokkeerde pakketten per tijdvak.",
+      "gridPos": {
+        "x": 12,
+        "y": 10,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"strings\"\nf2b = from(bucket: \"${bucket}\")\n    |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n    |> filter(fn: (r) => r._measurement == \"sec_f2b\" and r._field == \"count\" and r.action == \"ban\")\n    |> filter(fn: (r) => r.country =~ /^${land:regex}$/ and r.trusted =~ /^${vertrouwd:regex}$/ and strings.containsStr(v: r.ip, substr: \"${ip}\"))\n    |> group()\n    |> aggregateWindow(every: v.windowPeriod, fn: sum, createEmpty: false)\n    |> set(key: \"soort\", value: \"fail2ban-ban\")\nfw = from(bucket: \"${bucket}\")\n    |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n    |> filter(fn: (r) => r._measurement == \"sec_fw\" and r._field == \"count\")\n    |> filter(fn: (r) => r.country =~ /^${land:regex}$/ and r.trusted =~ /^${vertrouwd:regex}$/ and strings.containsStr(v: r.ip, substr: \"${ip}\"))\n    |> group()\n    |> aggregateWindow(every: v.windowPeriod, fn: sum, createEmpty: false)\n    |> set(key: \"soort\", value: \"firewall-blokkade\")\nunion(tables: [f2b, fw])\n  |> filter(fn: (r) => \"${status}\" != \"toegestaan\")\n  |> group(columns: [\"soort\"])\n"
+        }
+      ],
+      "interval": "1h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "lineWidth": 1,
+            "barAlignment": 0
+          },
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*fail2ban-ban"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "fail2ban-ban"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*firewall-blokkade"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Firewall-blokkade"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 14,
+      "type": "geomap",
+      "title": "Herkomst SSH-pogingen per land",
+      "description": "Aantal SSH-pogingen per land (land van het IP volgens DB-IP Lite, CC BY 4.0, db-ip.com). Grootte en kleur = aantal pogingen.",
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 10
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"strings\"\nfrom(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"sec_ssh\" and r._field == \"count\")\n  |> filter(fn: (r) => r.country =~ /^${land:regex}$/ and r.trusted =~ /^${vertrouwd:regex}$/ and strings.containsStr(v: r.ip, substr: \"${ip}\"))\n  |> filter(fn: (r) => if \"${status}\" == \"toegestaan\" then r.result == \"accepted\" else if \"${status}\" == \"geblokkeerd\" then r.result != \"accepted\" else true)\n  |> filter(fn: (r) => r.country != \"LAN\" and r.country != \"??\")\n  |> group(columns: [\"country\"])\n  |> sum()\n  |> group()\n  |> rename(columns: {_value: \"pogingen\", country: \"land\"})\n"
+        }
+      ],
+      "options": {
+        "view": {
+          "id": "coords",
+          "lat": 35,
+          "lon": 10,
+          "zoom": 1.3
+        },
+        "controls": {
+          "showZoom": true,
+          "mouseWheelZoom": false,
+          "showAttribution": true
+        },
+        "basemap": {
+          "type": "default",
+          "name": "Basis"
+        },
+        "layers": [
+          {
+            "type": "markers",
+            "name": "Pogingen",
+            "location": {
+              "mode": "lookup",
+              "lookup": "land",
+              "gazetteer": "public/gazetteer/countries.json"
+            },
+            "config": {
+              "showLegend": true,
+              "style": {
+                "size": {
+                  "field": "pogingen",
+                  "min": 4,
+                  "max": 30,
+                  "fixed": 5
+                },
+                "color": {
+                  "field": "pogingen"
+                },
+                "opacity": 0.6,
+                "text": {
+                  "mode": "field",
+                  "field": "land",
+                  "fixed": ""
+                },
+                "textConfig": {
+                  "fontSize": 10,
+                  "offsetY": -14
+                }
+              }
+            },
+            "tooltip": true
+          }
+        ],
+        "tooltip": {
+          "mode": "details"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "continuous-YlRd"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "Top landen",
+      "description": "SSH-pogingen per land. LAN = intern adres (Docker/netwerk), ?? = onbekend.",
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 10
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"strings\"\nfrom(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"sec_ssh\" and r._field == \"count\")\n  |> filter(fn: (r) => r.country =~ /^${land:regex}$/ and r.trusted =~ /^${vertrouwd:regex}$/ and strings.containsStr(v: r.ip, substr: \"${ip}\"))\n  |> filter(fn: (r) => if \"${status}\" == \"toegestaan\" then r.result == \"accepted\" else if \"${status}\" == \"geblokkeerd\" then r.result != \"accepted\" else true)\n  |> group(columns: [\"country\"])\n  |> reduce(identity: {pogingen: 0, gelukt: 0, ips: 0}, fn: (r, accumulator) => ({pogingen: accumulator.pogingen + r._value, gelukt: accumulator.gelukt + (if r.result == \"accepted\" then r._value else 0), ips: 0}))\n  |> group()\n  |> drop(columns: [\"ips\"])\n  |> sort(columns: [\"pogingen\"], desc: true)\n  |> limit(n: 30)\n"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          },
+          "noValue": "geen"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Gelukt"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "text"
+                    },
+                    {
+                      "value": 1,
+                      "color": "red"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "country": "Land",
+              "pogingen": "Pogingen",
+              "gelukt": "Gelukt"
+            },
+            "indexByName": {
+              "country": 0,
+              "pogingen": 1,
+              "gelukt": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 102,
+      "type": "row",
+      "title": "Wie",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 16,
+      "type": "table",
+      "title": "Top bron-IP's",
+      "description": "Per IP: hoeveel pogingen en hoe ze afliepen. Filter de kolommen met het trechtertje; klik op een kolomkop om te sorteren.",
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 14,
+        "h": 12
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"strings\"\nfrom(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"sec_ssh\" and r._field == \"count\")\n  |> filter(fn: (r) => r.country =~ /^${land:regex}$/ and r.trusted =~ /^${vertrouwd:regex}$/ and strings.containsStr(v: r.ip, substr: \"${ip}\"))\n  |> filter(fn: (r) => if \"${status}\" == \"toegestaan\" then r.result == \"accepted\" else if \"${status}\" == \"geblokkeerd\" then r.result != \"accepted\" else true)\n  |> group(columns: [\"ip\", \"country\", \"trusted\"])\n  |> reduce(identity: {totaal: 0, gelukt: 0, mislukt: 0, onbekend: 0, scan: 0, laatst: time(v: 0)},\n      fn: (r, accumulator) => ({\n        totaal: accumulator.totaal + r._value,\n        gelukt: accumulator.gelukt + (if r.result == \"accepted\" then r._value else 0),\n        mislukt: accumulator.mislukt + (if r.result == \"failed\" then r._value else 0),\n        onbekend: accumulator.onbekend + (if r.result == \"invalid_user\" then r._value else 0),\n        scan: accumulator.scan + (if r.result == \"probe\" then r._value else 0),\n        laatst: if r._time > accumulator.laatst then r._time else accumulator.laatst}))\n  |> group()\n  |> sort(columns: [\"totaal\"], desc: true)\n  |> limit(n: 100)\n"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          },
+          "noValue": "geen"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Gelukt"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "transparent"
+                    },
+                    {
+                      "value": 1,
+                      "color": "green"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Vertrouwd"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "ja": {
+                        "color": "green",
+                        "text": "ja"
+                      },
+                      "nee": {
+                        "color": "text",
+                        "text": "nee"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "ip": "IP",
+              "country": "Land",
+              "trusted": "Vertrouwd",
+              "totaal": "Totaal",
+              "gelukt": "Gelukt",
+              "mislukt": "Mislukt (bestaand account)",
+              "onbekend": "Onbekende gebruiker",
+              "scan": "Scan",
+              "laatst": "Laatst gezien"
+            },
+            "indexByName": {
+              "ip": 0,
+              "country": 1,
+              "trusted": 2,
+              "totaal": 3,
+              "gelukt": 4,
+              "mislukt": 5,
+              "onbekend": 6,
+              "scan": 7,
+              "laatst": 8
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "type": "table",
+      "title": "Gelukte logins",
+      "description": "Iedereen die echt is binnengekomen. Een login van een niet-vertrouwd IP is rood. Welke sleutel gebruikt werd staat in de tabel 'Sleutelgebruik' eronder.",
+      "gridPos": {
+        "x": 14,
+        "y": 29,
+        "w": 10,
+        "h": 12
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"strings\"\nfrom(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"sec_ssh\" and r._field == \"count\")\n  |> filter(fn: (r) => r.country =~ /^${land:regex}$/ and r.trusted =~ /^${vertrouwd:regex}$/ and strings.containsStr(v: r.ip, substr: \"${ip}\"))\n  |> filter(fn: (r) => if \"${status}\" == \"toegestaan\" then r.result == \"accepted\" else if \"${status}\" == \"geblokkeerd\" then r.result != \"accepted\" else true)\n  |> filter(fn: (r) => r.result == \"accepted\")\n  |> group()\n  |> keep(columns: [\"_time\", \"user\", \"ip\", \"country\", \"trusted\", \"method\"])\n  |> sort(columns: [\"_time\"], desc: true)\n  |> limit(n: 200)\n"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          },
+          "noValue": "geen"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Vertrouwd"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "ja": {
+                        "color": "green",
+                        "text": "ja"
+                      },
+                      "nee": {
+                        "color": "red",
+                        "text": "nee"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Methode"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "password": {
+                        "color": "orange",
+                        "text": "wachtwoord"
+                      },
+                      "publickey": {
+                        "color": "text",
+                        "text": "sleutel"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "_time": "Tijd",
+              "user": "Gebruiker",
+              "ip": "IP",
+              "country": "Land",
+              "trusted": "Vertrouwd",
+              "method": "Methode"
+            },
+            "indexByName": {
+              "_time": 0,
+              "user": 1,
+              "ip": 2,
+              "country": 3,
+              "trusted": 4,
+              "method": 5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "table",
+      "title": "Sleutelgebruik",
+      "description": "Welke sleutel (naam uit authorized_keys) wanneer en vanaf welk IP gebruikt is.",
+      "gridPos": {
+        "x": 0,
+        "y": 41,
+        "w": 14,
+        "h": 8
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"strings\"\nfrom(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"sec_ssh\" and r.result == \"accepted\" and r.method == \"publickey\")\n  |> filter(fn: (r) => r.country =~ /^${land:regex}$/ and r.trusted =~ /^${vertrouwd:regex}$/ and strings.containsStr(v: r.ip, substr: \"${ip}\"))\n  |> filter(fn: (r) => \"${status}\" != \"geblokkeerd\")\n  |> filter(fn: (r) => r._field == \"fingerprint\" or r._field == \"key_comment\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> group(columns: [\"fingerprint\", \"key_comment\", \"user\"])\n  |> reduce(identity: {keer: 0, laatst: time(v: 0), laatste_ip: \"\"},\n      fn: (r, accumulator) => ({keer: accumulator.keer + 1,\n        laatst: if r._time > accumulator.laatst then r._time else accumulator.laatst,\n        laatste_ip: if r._time > accumulator.laatst then r.ip else accumulator.laatste_ip}))\n  |> group()\n  |> sort(columns: [\"laatst\"], desc: true)\n"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          },
+          "noValue": "geen"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "key_comment": "Sleutel",
+              "user": "Gebruiker",
+              "keer": "Keer",
+              "laatst": "Laatst",
+              "laatste_ip": "Laatste IP",
+              "fingerprint": "Fingerprint"
+            },
+            "indexByName": {
+              "key_comment": 0,
+              "user": 1,
+              "keer": 2,
+              "laatst": 3,
+              "laatste_ip": 4,
+              "fingerprint": 5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "type": "table",
+      "title": "SSH-sleutels met toegang",
+      "description": "Alle sleutels in /root/.ssh/authorized_keys en /home/*/.ssh/authorized_keys. Ken je een sleutel niet? Dan heeft iemand anders toegang. 'Beperkt' = de regel heeft opties zoals from= of command=.",
+      "gridPos": {
+        "x": 14,
+        "y": 41,
+        "w": 10,
+        "h": 8
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"${bucket}\")\n  |> range(start: -15m)\n  |> filter(fn: (r) => r._measurement == \"sec_keys\")\n  |> last()\n  |> pivot(rowKey: [\"user\", \"fingerprint\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> group()\n  |> keep(columns: [\"user\", \"comment\", \"type\", \"restricted\", \"fingerprint\"])\n  |> sort(columns: [\"user\", \"comment\"])\n"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          },
+          "noValue": "geen"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "user": "Gebruiker",
+              "comment": "Naam/commentaar",
+              "type": "Type",
+              "restricted": "Beperkt",
+              "fingerprint": "Fingerprint"
+            },
+            "indexByName": {
+              "user": 0,
+              "comment": 1,
+              "type": 2,
+              "restricted": 3,
+              "fingerprint": 4
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "table",
+      "title": "Geprobeerde accounts",
+      "description": "Op welke accounts geprobeerd wordt in te loggen. '(bestaat niet)' = gebruikersnamen die niet op de server bestaan.",
+      "gridPos": {
+        "x": 0,
+        "y": 49,
+        "w": 8,
+        "h": 9
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"strings\"\nfrom(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"sec_ssh\" and r._field == \"count\")\n  |> filter(fn: (r) => r.country =~ /^${land:regex}$/ and r.trusted =~ /^${vertrouwd:regex}$/ and strings.containsStr(v: r.ip, substr: \"${ip}\"))\n  |> filter(fn: (r) => if \"${status}\" == \"toegestaan\" then r.result == \"accepted\" else if \"${status}\" == \"geblokkeerd\" then r.result != \"accepted\" else true)\n  |> filter(fn: (r) => r.result == \"failed\" or r.result == \"invalid_user\")\n  |> group(columns: [\"user\"])\n  |> sum()\n  |> group()\n  |> sort(columns: [\"_value\"], desc: true)\n"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          },
+          "noValue": "geen"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "user": "Account",
+              "_value": "Pogingen"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "table",
+      "title": "Nu geblokkeerd door fail2ban",
+      "description": "Actieve bans uit de fail2ban-database (laatste stand).",
+      "gridPos": {
+        "x": 8,
+        "y": 49,
+        "w": 8,
+        "h": 9
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"strings\"\nfrom(bucket: \"${bucket}\")\n  |> range(start: -15m)\n  |> filter(fn: (r) => r._measurement == \"sec_banned\")\n  |> last()\n  |> pivot(rowKey: [\"jail\", \"ip\", \"country\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => r.country =~ /^${land:regex}$/ and strings.containsStr(v: r.ip, substr: \"${ip}\"))\n  |> group()\n  |> map(fn: (r) => ({ip: r.ip, land: r.country, jail: r.jail, keer: r.bancount,\n      tot: if r.until < 0 then \"permanent\" else string(v: time(v: r.until * 1000000000))}))\n  |> sort(columns: [\"tot\"], desc: true)\n"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          },
+          "noValue": "geen"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "ip": "IP",
+              "land": "Land",
+              "jail": "Jail",
+              "keer": "Keer geband",
+              "tot": "Tot (UTC)"
+            },
+            "indexByName": {
+              "ip": 0,
+              "land": 1,
+              "jail": 2,
+              "keer": 3,
+              "tot": 4
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "table",
+      "title": "Firewall: meest geblokkeerde poorten",
+      "description": "Op welke poorten de firewall het meest blokkeert (uit de UFW-log).",
+      "gridPos": {
+        "x": 16,
+        "y": 49,
+        "w": 8,
+        "h": 9
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"strings\"\nfrom(bucket: \"${bucket}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"sec_fw\" and r._field == \"count\")\n  |> filter(fn: (r) => r.country =~ /^${land:regex}$/ and r.trusted =~ /^${vertrouwd:regex}$/ and strings.containsStr(v: r.ip, substr: \"${ip}\"))\n  |> filter(fn: (r) => \"${status}\" != \"toegestaan\")\n  |> group(columns: [\"port\", \"proto\"])\n  |> sum()\n  |> group()\n  |> sort(columns: [\"_value\"], desc: true)\n  |> limit(n: 30)\n"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          },
+          "noValue": "geen"
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "port": "Poort",
+              "proto": "Protocol",
+              "_value": "Blokkades"
+            },
+            "indexByName": {
+              "port": 0,
+              "proto": 1,
+              "_value": 2
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

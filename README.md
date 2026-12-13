@@ -60,9 +60,13 @@ ax42-monitor/
 ├── .env.example                # Env var template
 ├── telegraf/
 │   └── telegraf.conf           # Scrape config (cpu, mem, disk, docker, sensors)
+├── security/
+│   ├── collector.py            # SSH/fail2ban/firewall/keys → InfluxDB (see "Beveiliging")
+│   └── test_collector.py       # Unit tests (python3 -m unittest)
 └── grafana/
     ├── dashboards/
-    │   └── server-health.json  # Pre-built dashboard (auto-loaded)
+    │   ├── server-health.json  # Pre-built dashboard (auto-loaded)
+    │   └── security.json       # "Beveiliging" dashboard (auto-loaded)
     └── provisioning/
         ├── datasources/
         │   └── influxdb.yml    # Auto-registers InfluxDB as datasource
@@ -109,6 +113,7 @@ changed.
 sudo mkdir -p /data/monitoring/influxdb
 sudo mkdir -p /data/monitoring/grafana
 sudo mkdir -p /data/monitoring/telegraf
+sudo mkdir -p /data/monitoring/security
 sudo mkdir -p /data/monitoring/ntfy/cache
 sudo mkdir -p /data/monitoring/ntfy/lib
 
@@ -198,6 +203,9 @@ NTFY_WEBHOOK_URL=https://ntfy.fournico.com/ax42-alerts-k7dh9s3f
 
 # From step 3 of host setup
 DOCKER_GID=999
+
+# Security dashboard: IPs/CIDRs you log in from (comma-separated)
+SECURITY_TRUSTED_IPS=
 ```
 
 **Important**: `INFLUX_TOKEN` is used as BOTH the InfluxDB admin token
@@ -342,6 +350,72 @@ Since `metrics.fournico.com` and Stitchflow both live under the
 iframe. You log into Grafana once per browser session; after that, the
 iframe just works.
 
+## Beveiliging (dashboard "Beveiliging")
+
+De service `security` (`security/collector.py`) leest elke minuut de logboeken
+van de AX42 en schrijft naar dezelfde InfluxDB-bucket. Grafana toont het in
+**Dashboards → Beveiliging** (`/d/ax42-security/beveiliging`), naast Server
+Health.
+
+**Wat je ziet**
+
+- Gelukte SSH-logins (wie, vanaf welk IP en land, met welke sleutel) en
+  mislukte pogingen: bestaand account met verkeerde sleutel/wachtwoord,
+  onbekende gebruikersnaam, of alleen een verbinding (scan). Eén poging telt
+  één keer, ook als sshd er drie regels over schrijft.
+- Top bron-IP's en landen, een wereldkaart, welke accounts geprobeerd worden.
+- fail2ban: bans per uur en wie nu geblokkeerd is (uit de fail2ban-database).
+- Firewall: regels met `[UFW BLOCK]` uit `ufw.log` of `kern.log`, per IP en poort.
+- Wie toegang hééft: alle sleutels in `/root/.ssh/authorized_keys` en
+  `/home/*/.ssh/authorized_keys`, plus de sshd-instellingen
+  (wachtwoord-login, root-login, poort).
+- Of de monitor zijn bronnen kan lezen (tegel "Bronnen van de monitor").
+
+**Filters** bovenaan: *Toegang* (alles / toegestaan = gelukte logins /
+geblokkeerd of mislukt), *Land*, *Vertrouwd IP* en *IP bevat*. In elke tabel
+kun je daarnaast per kolom filteren (trechtertje) en sorteren.
+
+**Meldingen** (ntfy, zelfde kanaal als de serveralerts):
+
+| Melding | Wanneer |
+|---|---|
+| SSH-login vanaf onbekend IP | gelukte login vanaf een IP buiten `SECURITY_TRUSTED_IPS` |
+| SSH-login met wachtwoord | gelukte login zonder sleutel |
+| Aantal SSH-sleutels gewijzigd | er is een sleutel bijgekomen of weg |
+| Beveiligingsmonitor meet niet | 30 min geen data, of `auth.log` onleesbaar |
+
+**Land per IP**: DB-IP "IP to Country Lite" (CC BY 4.0, <https://db-ip.com>),
+maandelijks gedownload naar `/data/monitoring/security`. Geen API-sleutel nodig.
+LAN = intern adres (Docker), ?? = onbekend.
+
+**Alleen lezen**: alles van de host is read-only gemount. De collector
+verandert niets aan firewall, fail2ban of sshd. Standaardbibliotheek van
+Python op het kale image `python:3.12-slim`, dus geen build-stap.
+
+### Aanzetten
+
+1. Op de AX42 controleren welke bronnen er zijn:
+   ```bash
+   ls -l /var/log/auth.log /var/log/fail2ban.log /var/log/ufw.log \
+         /var/lib/fail2ban/fail2ban.sqlite3 2>&1
+   sudo ufw status verbose | head -3     # "Logging: on" nodig voor firewall-data
+   ```
+   Ontbreekt `/var/log/auth.log` (Debian 12 logt alleen naar journald), dan
+   `sudo apt install rsyslog`. Ontbreekt fail2ban of UFW-logging, dan blijven
+   die tegels leeg; de rest werkt gewoon.
+2. `sudo mkdir -p /data/monitoring/security` en in `/data/monitoring/config`
+   een `sudo git pull`.
+3. In Coolify de variabele `SECURITY_TRUSTED_IPS` zetten: je eigen IP's of
+   netwerken, met komma's (bv. `84.80.12.34,2a02:a46::/32`). Leeg = elke
+   login geeft een melding.
+4. Redeploy in Coolify (de compose-file heeft een nieuwe service).
+
+Testen zonder server: `python3 -m unittest security/test_collector.py`.
+
+**Let op**: Docker zet gepubliceerde poorten vóór de UFW-regels. Wat UFW
+blokkeert zegt dus niets over poorten die een container openzet; die zie je
+in `docker ps` / Coolify.
+
 ## Alerting
 
 All alerts route to the `ntfy-android` contact point which POSTs to your
@@ -358,6 +432,17 @@ Rules configured in `alert-rules.yml`:
 | Load high | `system.load1 > 18` (1.5× n_cpus for a 12-core Ryzen) | 10m | warning |
 | CPU overheating | `sensors.temp_input > 85°C` | 2m | critical |
 | Docker container crashed | running count dropped >2 vs 24h max | 2m | critical |
+
+Security alerts (SSH login from an unknown IP, password login, authorized_keys
+changed, collector silent) are described under "Beveiliging" above.
+
+**Note (12-12-2026)**: the rule queries used `from(bucket: "${INFLUX_BUCKET}")`.
+Grafana does not expand env vars there, so every rule errored and — with
+`execErrState: OK` — never fired. The bucket is now written literally
+(`server_health`). Each query also drops `_start`/`_stop`/`_time`: with
+`_time` left in (selectors like `max()`/`last()`) Grafana sees a time series
+and refuses to alert on it, and `_start`/`_stop` as labels would make a new
+alert instance every minute.
 
 To tune thresholds, edit `alert-rules.yml` and Coolify will reload the
 config on next Grafana restart.
