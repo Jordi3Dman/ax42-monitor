@@ -62,6 +62,7 @@ ax42-monitor/
 │   └── telegraf.conf           # Scrape config (cpu, mem, disk, docker, sensors)
 ├── security/
 │   ├── collector.py            # SSH/fail2ban/firewall/keys → InfluxDB (see "Beveiliging")
+│   ├── wms_report.py           # InfluxDB → WMS page Server → Beveiliging
 │   └── test_collector.py       # Unit tests (python3 -m unittest)
 └── grafana/
     ├── dashboards/
@@ -411,6 +412,33 @@ Python op het kale image `python:3.12-slim`, dus geen build-stap.
 4. Redeploy in Coolify (de compose-file heeft een nieuwe service).
 
 Testen zonder server: `python3 -m unittest security/test_collector.py`.
+
+### Naar de WMS (Server → Beveiliging)
+
+De service `security-report` (`security/wms_report.py`) leest elke 5 minuten
+InfluxDB en stuurt een samenvatting van de laatste 48 uur naar de edge
+function `security-report` van de WMS: uurtotalen per soort en land, per dag
+de bron-IP's (met geprobeerde gebruikersnamen of poorten), elke gelukte
+SSH-login en de laatste stand van sleutels, sshd en bronnen. De WMS bewaart
+dat een jaar (InfluxDB 60 dagen).
+
+- Alleen uitgaand verkeer: InfluxDB blijft intern, er gaat geen poort open.
+- De server krijgt geen Supabase-sleutel, alleen één eigen token
+  (`SECURITY_INGEST_TOKEN`, zelfde waarde als het Supabase-secret).
+- Het hele venster wordt elke keer vervangen, dus een gemiste of dubbele
+  ronde telt nooit dubbel.
+- Geen host-mounts, draait als `nobody`, alles read-only.
+
+**Aanzetten**: maak een token (`openssl rand -hex 32`), zet het als secret
+`SECURITY_INGEST_TOKEN` in Supabase en in Coolify, plus
+`SECURITY_REPORT_URL=https://<project-ref>.supabase.co/functions/v1/security-report`.
+Daarna `git pull` in `/data/monitoring/config` en redeploy. Zonder die twee
+variabelen staat de service stil (geen herstartlus).
+
+**Proef op de server** (stuurt niets):
+`docker exec <security-report-container> python /app/wms_report.py --dry-run`.
+
+Testen zonder server: `python3 -m unittest security/test_wms_report.py`.
 
 **Let op**: Docker zet gepubliceerde poorten vóór de UFW-regels. Wat UFW
 blokkeert zegt dus niets over poorten die een container openzet; die zie je
