@@ -197,6 +197,9 @@ class GeoIP:
         return "??"
 
 
+GEOIP_USER_AGENT = "ax42-monitor/1.0 (+security-collector)"
+
+
 def load_geoip(cfg: Config) -> GeoIP:
     """Use the cached CSV in STATE_DIR, download a fresh one if > 35 days old."""
     path = os.path.join(cfg.state_dir, "dbip-country-lite.csv.gz")
@@ -210,7 +213,9 @@ def load_geoip(cfg: Config) -> GeoIP:
             url = cfg.geoip_url.format(month=month)
             try:
                 tmp = path + ".tmp"
-                with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as out:
+                # db-ip.com answers 403 to Python's default "Python-urllib" User-Agent.
+                req = urllib.request.Request(url, headers={"User-Agent": GEOIP_USER_AGENT})
+                with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as out:
                     out.write(r.read())
                 os.replace(tmp, path)
                 log(f"geoip: downloaded {url}")
