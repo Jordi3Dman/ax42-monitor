@@ -38,6 +38,27 @@ IPS_ROWS = [
 
 
 class ParseTest(unittest.TestCase):
+    def test_kind_column_from_flux(self):
+        # Real output: the tag `result` collides with the CSV's own column,
+        # so the queries send `kind` instead.
+        csv_text = (
+            ",result,table,_time,country,kind,_value\r\n"
+            ",_result,0,2026-12-13T10:00:00Z,CN,ssh_failed,40\r\n"
+            ",_result,1,2026-12-13T10:00:00Z,US,fw_block,3\r\n"
+            ",_result,2,2026-12-13T10:00:00Z,US,ssh_,1\r\n"
+        )
+        h = w.build_hourly(w.parse_flux_csv(csv_text))
+        self.assertEqual({(r["kind"], r["count"]) for r in h}, {("ssh_failed", 40), ("fw_block", 3)})
+        out = w.build_ip_daily("2026-12-13", [{"kind": "ssh_invalid_user", "ip": "1.1.1.1", "n": "2", "user": "admin"}])
+        self.assertEqual(out[0]["kind"], "ssh_invalid_user")
+
+    def test_queries_group_on_kind(self):
+        from datetime import datetime, timezone
+        t = datetime(2026, 12, 13, tzinfo=timezone.utc)
+        for q in (w.q_hourly("b", t, t), w.q_ips("b", t, t)):
+            self.assertIn('group(columns: ["kind"', q)
+            self.assertNotIn('"result"', q)
+
     def test_multi_table_csv(self):
         rows = w.parse_flux_csv(HOURLY_CSV)
         self.assertEqual(len(rows), 3)

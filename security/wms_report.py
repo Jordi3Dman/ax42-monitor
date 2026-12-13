@@ -35,7 +35,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-VERSION = "1"
+VERSION = "2"
 
 
 def env(name: str, default: str = "") -> str:
@@ -107,9 +107,13 @@ from(bucket: "{bucket}")
   |> range(start: {rfc(start)}, stop: {rfc(stop)})
   |> filter(fn: (r) => (r._measurement == "sec_ssh" or r._measurement == "sec_fw"
                         or (r._measurement == "sec_f2b" and r.action == "ban")) and r._field == "count")
-  |> group(columns: ["_measurement", "result", "country"])
+  |> map(fn: (r) => ({{r with kind:
+       if r._measurement == "sec_fw" then "fw_block"
+       else if r._measurement == "sec_f2b" then "f2b_ban"
+       else "ssh_" + (if exists r.result then r.result else "")}}))
+  |> group(columns: ["kind", "country"])
   |> aggregateWindow(every: 1h, fn: sum, createEmpty: false, timeSrc: "_start")
-  |> keep(columns: ["_time", "_measurement", "result", "country", "_value"])
+  |> keep(columns: ["_time", "kind", "country", "_value"])
 '''
 
 
@@ -119,7 +123,11 @@ from(bucket: "{bucket}")
   |> range(start: {rfc(start)}, stop: {rfc(stop)})
   |> filter(fn: (r) => (r._measurement == "sec_ssh" or r._measurement == "sec_fw"
                         or (r._measurement == "sec_f2b" and r.action == "ban")) and r._field == "count")
-  |> group(columns: ["_measurement", "result", "ip", "country", "trusted", "user", "port"])
+  |> map(fn: (r) => ({{r with kind:
+       if r._measurement == "sec_fw" then "fw_block"
+       else if r._measurement == "sec_f2b" then "f2b_ban"
+       else "ssh_" + (if exists r.result then r.result else "")}}))
+  |> group(columns: ["kind", "ip", "country", "trusted", "user", "port"])
   |> reduce(
        identity: {{n: 0, first: 0, last: 0}},
        fn: (r, accumulator) => ({{
@@ -127,7 +135,7 @@ from(bucket: "{bucket}")
          first: if accumulator.first == 0 or int(v: r._time) < accumulator.first then int(v: r._time) else accumulator.first,
          last: if int(v: r._time) > accumulator.last then int(v: r._time) else accumulator.last,
        }}))
-  |> keep(columns: ["_measurement", "result", "ip", "country", "trusted", "user", "port", "n", "first", "last"])
+  |> keep(columns: ["kind", "ip", "country", "trusted", "user", "port", "n", "first", "last"])
 '''
 
 
@@ -156,6 +164,18 @@ from(bucket: "{bucket}")
 # --------------------------------------------------------------------------
 
 
+KINDS = {"ssh_accepted", "ssh_failed", "ssh_invalid_user", "ssh_probe", "fw_block", "f2b_ban"}
+
+
+def row_kind(r: dict) -> str | None:
+    """The queries compute `kind` in Flux: the tag `result` of sec_ssh clashes
+    with the CSV's own `result` column, so it never reaches Python intact."""
+    k = r.get("kind")
+    if k is not None:
+        return k if k in KINDS else None
+    return kind_of(r.get("_measurement", ""), r.get("result", ""))
+
+
 def kind_of(measurement: str, result: str) -> str | None:
     if measurement == "sec_ssh":
         return f"ssh_{result}" if result in ("accepted", "failed", "invalid_user", "probe") else None
@@ -182,7 +202,7 @@ def ns_iso(ns: int) -> str | None:
 def build_hourly(rows: list[dict]) -> list[dict]:
     out: dict[tuple, int] = {}
     for r in rows:
-        kind = kind_of(r.get("_measurement", ""), r.get("result", ""))
+        kind = row_kind(r)
         n = to_int(r.get("_value"))
         if not kind or n <= 0 or not r.get("_time"):
             continue
@@ -194,7 +214,7 @@ def build_hourly(rows: list[dict]) -> list[dict]:
 def build_ip_daily(day: str, rows: list[dict], max_per_kind: int = MAX_IPS_PER_KIND_DAY) -> list[dict]:
     agg: dict[tuple, dict] = {}
     for r in rows:
-        kind = kind_of(r.get("_measurement", ""), r.get("result", ""))
+        kind = row_kind(r)
         ip = r.get("ip") or ""
         n = to_int(r.get("n"))
         if not kind or not ip or n <= 0:
